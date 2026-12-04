@@ -17,12 +17,14 @@ export function recordFilmExposure(database, photo, now = Date.now()) {
     const tx = database.transaction(["photos", "settings"], "readwrite");
     const photos = tx.objectStore("photos");
     const settings = tx.objectStore("settings");
+    const ledgerKey = filmLedgerKey(photo.invitationId);
     let used, failure;
-    const count = photos.count();
+    const count = photos.getAll();
     count.onsuccess = () => {
-      const ledger = settings.get("film-exposures");
+      const ledger = settings.get(ledgerKey);
       ledger.onsuccess = () => {
-        used = Math.max(count.result, Number(ledger.result) || 0);
+        const matching = count.result.filter(frame => (frame.invitationId || null) === (photo.invitationId || null));
+        used = Math.max(matching.length, Number(ledger.result) || 0);
         if (used >= FILM_LIMIT) {
           failure = new Error(
             "Your roll is complete. Every frame is saved for the reveal.",
@@ -31,7 +33,7 @@ export function recordFilmExposure(database, photo, now = Date.now()) {
           return;
         }
         photos.add({ ...photo, source: "camera" });
-        settings.put(++used, "film-exposures");
+        settings.put(++used, ledgerKey);
       };
     };
     tx.oncomplete = () => resolve(used);
@@ -44,3 +46,5 @@ export function recordFilmExposure(database, photo, now = Date.now()) {
       );
   });
 }
+
+export const filmLedgerKey = (invitationId) => invitationId ? `film-exposures:${invitationId}` : "film-exposures";

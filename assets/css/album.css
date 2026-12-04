@@ -1,0 +1,25 @@
+.shared-album {
+  width: min(52rem, calc(100% - 2rem));
+  max-height: 85dvh;
+  overflow: auto;
+}
+.shared-album-trigger { margin-top: 1rem; }
+.shared-album form, .shared-album label { display: grid; gap: .5rem; }
+.shared-album form { margin-block: 1rem; }
+.shared-album label { margin-block: .5rem; }
+.shared-album input {
+  min-width: 0;
+  width: 100%;
+  padding: .65rem;
+  color: inherit;
+  background: var(--deep-rust);
+  border: 1px solid var(--foil);
+  font: inherit;
+}
+.album-controls { display: flex; flex-wrap: wrap; gap: .65rem; margin-block: 1rem; }
+.shared-album button:not(.button):not(.text-button) { padding: .45rem .7rem; min-height: 44px; }
+.album-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); gap: .75rem; }
+.album-grid figure { margin: 0; }
+.album-grid img { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: var(--deep-rust); }
+.album-grid button { margin: .25rem .25rem 0 0; }
+.shared-album [hidden] { display: none; }

@@ -5,10 +5,11 @@ import {
   cameraPhase,
 } from "../../shared/event-window.mjs";
 import { createEventClock } from "./event-clock.mjs";
-import { FILM_LIMIT, filmIsDeveloped, recordFilmExposure } from "./film.mjs";
+import { FILM_LIMIT, filmIsDeveloped, filmLedgerKey, recordFilmExposure } from "./film.mjs";
 import { createCalendar } from "./calendar.mjs";
 import { createPreviewArchive } from "./export.mjs";
 import { getSupabaseClient } from "./supabase.mjs";
+import { albumGuest, connectAlbumGuest, getCloudRoll, needsAlbumLink, setupAlbum, uploadAlbumPhoto } from "./album.mjs";
 import { openingPhotoSlots, isOpeningPhotoSlot } from "../../shared/photo-slots.mjs";
 // Initialize the optional host-session client without creating a user or sending guest data.
 getSupabaseClient();
@@ -89,6 +90,8 @@ async function storeAction(storeName, mode, action) {
 }
 const getPhotos = () =>
   storeAction("photos", "readonly", (store) => store.getAll());
+const getRollPhotos = async () => (await getPhotos()).filter(photo =>
+  (photo.invitationId || null) === (albumGuest()?.invitationId || null));
 const getReply = () =>
   storeAction("settings", "readonly", (store) => store.get("reply"));
 // URL assets are explicit imports so Vite copies and hashes every default photograph.
@@ -169,7 +172,10 @@ async function openDialog(id) {
   if (id === "film-dialog") await renderDevelopedFilm();
   if (id === "camera-dialog") {
     try {
+      await connectAlbumGuest();
+      paintAlbumCameraMode();
       await renderRoll();
+      void syncAlbumRoll();
     } catch (error) {
       $("#camera-error").textContent = error.message;
     }
@@ -325,24 +331,27 @@ photoDialog.addEventListener("keydown", (event) => {
   showGalleryPhoto(galleryIndex + (event.key === "ArrowRight" ? 1 : -1));
 });
 function bindPhotoSwipe(element, move) {
-  let swipe = null, suppressClickUntil = 0;
+  let swipe = null, suppressClickUntil = 0, swipedControl = null;
   element.addEventListener("pointerdown", (event) => {
     if (event.pointerType !== "touch" || !event.isPrimary || event.target.closest("button:not(.photo-open)")) return;
-    swipe = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    swipe = { id: event.pointerId, x: event.clientX, y: event.clientY, control: event.target.closest(".photo-open") };
   });
   window.addEventListener("pointerup", (event) => {
     if (!swipe || swipe.id !== event.pointerId) return;
     const dx = event.clientX - swipe.x, dy = event.clientY - swipe.y;
+    const control = swipe.control;
     swipe = null;
     if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.25) {
       suppressClickUntil = performance.now() + 400;
+      swipedControl = control;
       move(dx < 0 ? 1 : -1);
     }
   });
   window.addEventListener("pointercancel", () => { swipe = null; });
   element.addEventListener("click", (event) => {
-    if (event.detail !== 0 && performance.now() < suppressClickUntil && event.target.closest(".photo-open")) {
+    if (event.detail !== 0 && performance.now() < suppressClickUntil && swipedControl && event.target.closest(".photo-open") === swipedControl) {
       event.preventDefault(); event.stopImmediatePropagation();
+      swipedControl = null;
     }
   }, true);
 }
@@ -405,7 +414,7 @@ const rsvpModeReady = (async () => {
   } catch { /* The local Vite preview has no configured RSVP service. */ }
   if (deliverRsvp) {
     $(".mode-notice", form).textContent = "Your reply will be sent privately to Paul & Roselyn.";
-    $("#privacy-storage-notice").textContent = "When you send an RSVP, your name, attendance and optional note are saved in Paul & Roselyn’s private Google spreadsheet. Each invitation is for one guest. A copy stays in this browser so you can update it. Camera photos still stay on this device and are not sent to the couple.";
+    $("#privacy-storage-notice").textContent = "When you send an RSVP, your name, attendance and optional note are saved in Paul & Roselyn's private Google spreadsheet. Each invitation is for one guest. A copy stays in this browser so you can update it.";
     $("#privacy-device-notice").textContent = "These controls export or remove this device’s copy only. They do not delete a reply already received by the couple. Contact Paul & Roselyn to correct or remove the shared reply.";
     $('button[type="submit"]', form).firstChild.textContent = "Send our reply ";
   }
@@ -491,6 +500,69 @@ let stream = null,
   cameraGeneration = 0,
   photoBusy = false;
 const video = $("#camera-video");
+let sharedRollRemaining = FILM_LIMIT;
+let albumSync;
+let albumSyncRequested = false;
+const albumNote = document.createElement("p");
+albumNote.className = "camera-local-note";
+albumNote.setAttribute("role", "status");
+$("#film-reveal-note").after(albumNote);
+const retryAlbum = document.createElement("button");
+retryAlbum.type = "button";
+retryAlbum.className = "text-button";
+retryAlbum.textContent = "Retry shared uploads";
+retryAlbum.hidden = true;
+albumNote.after(retryAlbum);
+
+function paintAlbumCameraMode() {
+  const camera = $("#camera-dialog");
+  const guest = albumGuest();
+  $(".camera-status", camera).lastChild.textContent = guest ? " PRIVATE ALBUM" : " LOCAL PREVIEW";
+  $(".camera-local-note", camera).textContent = guest
+    ? "Frames are copied to Paul & Roselyn’s private album. Approved photos can be seen by guests after the reveal. This device keeps a copy."
+    : "Photos stay on this device. Open your personal wedding link to share frames with the couple.";
+}
+
+async function syncAlbumRoll() {
+  if (!albumGuest()) return;
+  if (albumSync) {
+    albumSyncRequested = true;
+    return albumSync;
+  }
+  albumSync = (async () => {
+    do {
+      albumSyncRequested = false;
+      const pending = (await getRollPhotos()).filter(photo => !photo.shared);
+      let unsent = pending.length;
+      for (const photo of pending) {
+        try {
+          if (await uploadAlbumPhoto(photo)) {
+            await storeAction("photos", "readwrite", store => {
+              const saved = store.get(photo.id);
+              saved.onsuccess = () => { if (saved.result) store.put({ ...saved.result, shared: true }); };
+              return saved;
+            });
+            unsent--;
+          }
+        } catch { break; }
+      }
+      albumNote.textContent = unsent ? `${unsent} ${unsent === 1 ? "frame is" : "frames are"} saved on this device and still awaiting upload.` : pending.length ? "All pending frames were received by the private album." : "";
+      retryAlbum.hidden = !unsent;
+      const roll = await getCloudRoll();
+      if (roll) sharedRollRemaining = roll.remaining;
+    } while (albumSyncRequested);
+  })().catch(() => {
+    albumNote.textContent ||= "Could not check the shared roll. Your device copies are safe.";
+    retryAlbum.hidden = false;
+  }).finally(async () => {
+    albumSync = null;
+    if ($("#camera-dialog").open) await renderRoll().catch(() => {});
+  });
+  return albumSync;
+}
+
+retryAlbum.addEventListener("click", syncAlbumRoll);
+window.addEventListener("online", syncAlbumRoll);
 function stopCamera() {
   cameraGeneration++;
   stream?.getTracks().forEach((track) => track.stop());
@@ -511,6 +583,14 @@ async function startCamera() {
     if ((await refreshCameraAccess()) !== "open") {
       await openDialog("camera-locked-dialog");
       return;
+    }
+    if (albumGuest() || needsAlbumLink()) {
+      await connectAlbumGuest();
+      paintAlbumCameraMode();
+      const roll = await getCloudRoll().catch(() => null);
+      if (roll) sharedRollRemaining = roll.remaining;
+      void syncAlbumRoll();
+      if (sharedRollRemaining === 0) throw new Error("Your shared roll is already full.");
     }
     if (!navigator.mediaDevices?.getUserMedia)
       throw new Error(
@@ -587,18 +667,18 @@ $("#flip-camera").addEventListener("click", () => {
 });
 let rollUrls = [];
 async function renderRoll() {
-  const photos = (await getPhotos()).sort((a, b) =>
+  const photos = (await getRollPhotos()).sort((a, b) =>
     a.createdAt.localeCompare(b.createdAt),
   );
   const used = Math.max(
     photos.length,
     Number(
       await storeAction("settings", "readonly", (store) =>
-        store.get("film-exposures"),
+        store.get(filmLedgerKey(albumGuest()?.invitationId)),
       ),
     ) || 0,
   );
-  const remaining = Math.max(0, FILM_LIMIT - used);
+  const remaining = Math.max(0, Math.min(FILM_LIMIT - used, albumGuest() ? sharedRollRemaining : FILM_LIMIT));
   const developed = filmIsDeveloped(cameraClockNow());
   const allowed = cameraPhase(cameraClockNow()) === "open";
   if (!remaining || !allowed) stopCamera();
@@ -608,7 +688,7 @@ async function renderRoll() {
     : "Your roll is complete.";
   $("#camera-placeholder p").textContent = remaining
     ? `${FILM_LIMIT} frames. No retakes. Just the moment.`
-    : "Every frame is saved for the reveal.";
+    : "Your film roll is complete.";
   rollUrls.forEach((url) => URL.revokeObjectURL(url));
   rollUrls = [];
   $("#roll-count").textContent = remaining
@@ -621,16 +701,16 @@ async function renderRoll() {
   $("#shutter").disabled = !allowed || !remaining || !stream || photoBusy;
   $("#flip-camera").disabled = !allowed || !remaining || !stream || photoBusy;
   $("#film-reveal-note").textContent = developed
-    ? "Your developed roll. These photos are still stored only on this device."
+    ? "Your developed roll from this device."
     : "Develops 20 December, 12 noon · Philippine time. No previews until then.";
   if (!developed) {
     for (let i = 0; i < FILM_LIMIT; i++) {
       const frame = document.createElement("span");
-      frame.className = "film-frame" + (i < used ? " is-exposed" : "");
+      frame.className = "film-frame" + (i < FILM_LIMIT - remaining ? " is-exposed" : "");
       frame.textContent = String(i + 1).padStart(2, "0");
       frame.setAttribute(
         "aria-label",
-        "Frame " + (i + 1) + (i < used ? " exposed" : " remaining"),
+        "Frame " + (i + 1) + (i < FILM_LIMIT - remaining ? " exposed" : " remaining"),
       );
       $("#preview-roll").append(frame);
     }
@@ -665,7 +745,7 @@ $("#shutter").addEventListener("click", async () => {
     const canvas = document.createElement("canvas");
     const ratio = Math.min(
       1,
-      1920 / Math.max(video.videoWidth, video.videoHeight),
+      (albumGuest() ? 1440 : 1920) / Math.max(video.videoWidth, video.videoHeight),
     );
     canvas.width = Math.round(video.videoWidth * ratio);
     canvas.height = Math.round(video.videoHeight * ratio);
@@ -677,18 +757,21 @@ $("#shutter").addEventListener("click", async () => {
     );
     if (!blob)
       throw new Error("This frame could not be captured. Please try again.");
+    const guest = albumGuest();
     await recordFilmExposure(
       await db(),
       {
         id: crypto.randomUUID(),
         blob,
         createdAt: new Date(cameraClockNow()).toISOString(),
+        ...(guest && { invitationId: guest.invitationId }),
       },
       cameraClockNow(),
     );
     $("#camera-dialog").classList.add("just-exposed");
     setTimeout(() => $("#camera-dialog").classList.remove("just-exposed"), 180);
-    toast("Frame exposed. Saved on this device for the reveal.");
+    toast(guest ? "Frame saved on this device. Sending to the private album." : "Frame exposed. Saved on this device for the reveal.");
+    if (guest) void syncAlbumRoll();
   } catch (error) {
     $("#camera-error").textContent = error.message;
   } finally {
@@ -701,7 +784,7 @@ $("#shutter").addEventListener("click", async () => {
   }
 });
 async function exportPreview(includeReply) {
-  const photos = await getPhotos();
+  const photos = await getRollPhotos();
   const archive = await createPreviewArchive(
     photos,
     includeReply ? await getReply() : undefined,
@@ -728,7 +811,7 @@ $("#export-data").addEventListener("click", async () => {
 $("#clear-data").addEventListener("click", async () => {
   if (
     !(await requestConfirmation(
-      deliverRsvp ? "Delete this browser’s reply copy and photos? Your reply in the couple’s spreadsheet will remain. Export a copy first if you want to keep the device data." : "Delete this browser’s preview reply and photos? Export a copy first if you want to keep them.",
+      "Delete this browser's reply copy and photos? Anything already received by the couple will remain. Export a copy first if you want to keep the device data.",
     ))
   )
     return;
@@ -741,7 +824,7 @@ $("#clear-data").addEventListener("click", async () => {
       deliverRsvp ? "Send our reply " : "Save preview reply ";
     await renderRoll();
     $("#privacy-status").textContent =
-      deliverRsvp ? "This device’s copy has been deleted. Any reply already received by the couple remains in their spreadsheet." : "Your preview reply and photos have been deleted from this browser.";
+      "This device's copies have been deleted. Any RSVP or photo already received by the couple remains with them.";
     toast("Device preview data deleted.");
   } catch (error) {
     $("#privacy-status").textContent = error.message;
@@ -1026,7 +1109,7 @@ async function renderDevelopedFilm() {
   if (!filmIsDeveloped(cameraClockNow())) return;
   rollUrls.forEach((url) => URL.revokeObjectURL(url));
   rollUrls = [];
-  const photos = (await getPhotos()).sort((a, b) =>
+  const photos = (await getRollPhotos()).sort((a, b) =>
     a.createdAt.localeCompare(b.createdAt),
   );
   $("#download-developed-film").disabled = !photos.length;
@@ -1060,3 +1143,5 @@ setInterval(() => {
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refreshCameraAccess();
 });
+setupAlbum();
+if (albumGuest() && !needsAlbumLink()) void syncAlbumRoll();

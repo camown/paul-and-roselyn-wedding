@@ -23,30 +23,25 @@ npm run test:browser
 
 The Vite development server provides `/api/event-status`; Vercel will use `api/event-status.js`. The static-only `npm run preview` server has no API, so its camera stays locked.
 
-## Implemented locally
+## Invitation features
 
-- Coordinated rust silk and embossed floral stationery across the entire invitation, self-hosted Bodoni Moda / Italianno / DM Sans, responsive layouts and native dialogs.
-- Wedding schedule, Google Maps/Waze links, downloadable calendar invitation and four-colour attire guide. The opening photographs have their own album with small arrows, tap-to-open and touch swipe. Memories has a separate three-photo gallery; the story photograph opens on its own. No fullscreen badges are overlaid on photos.
-- Production RSVP delivers privately to the couple’s Google spreadsheet. Each reply is for one guest: name, attendance and an optional note; no seat selector or dietary field. Vercel enforces one attending seat or zero for a decline. Same-browser updates were verified end to end. Local development and unconfigured previews remain explicitly device-only. This is not invitation authentication.
-- Capture-only disposable camera: 12 exposures, compressed JPEGs, no library imports, retakes or individual deletion. Capture opens only on 19 December 2026, midnight to midnight Philippine time. Server time anchors the UI and local write guard; stale or unavailable time keeps capture locked. Frames stay concealed until 20 December at noon Philippine time in a separate viewer. No photo is sent to a cloud service.
-- Privacy controls export/delete this browser’s preview data. Exports contain ordinary JPEG files and a JSON manifest in a ZIP archive.
-- Development photo settings: use the visible **Photos** button on localhost, or open `http://127.0.0.1:3000/?photos=edit` directly. The **Opening photo gallery** section replaces the cover and small keepsake, and **Add opening photos** accepts multiple additional JPG/PNG/WebP files. Extras can be replaced or removed from that album. The story and three Memories replacements have separate controls. Changes persist under `public/content` on D: and ship with the next committed build. Local writes are serialized and the manifest is replaced atomically; saves do not reload the editor mid-upload. This is loopback development tooling, not a production admin login.
+- The invitation includes the wedding schedule, entourage, maps, attire, calendar download and photo galleries.
+- RSVP sends one-guest replies privately to the couple's Google spreadsheet. See [RSVP maintenance](docs/google-sheets-rsvp.md).
+- The private guest album uses the Supabase wedding-album Edge Function and a private JPEG bucket. A personal guest link permits shared uploads and ties the server-enforced 12-frame roll to that invitation. The generic link keeps photos on the device.
+- Camera capture runs on 19 December 2026, midnight to midnight Philippine time. The device roll develops on 20 December at noon. The shared gallery opens at the same time once the organizer enables it and approves photos.
+- The local editor at /?photos=edit saves published invitation images under public/content for the next site build.
 
-Real iOS/Android camera compatibility must be verified before invitations are sent. Browser storage can be evicted; it is not a backup. The local 12-shot demonstration is not a secure cross-device quota.
+## Manage the private album
 
-## Planned production system
+Open /?album=host on the production site and sign in with an approved organizer email. First-time organizers can set up their account and verify their email. Create and copy each complete guest link, including the fragment after #. Share it privately. The organizer can revoke guest links, approve or hide photos, and enable or disable the guest gallery. Forwarding a link gives its holder access to the same shared roll.
 
-Vercel import settings and post-deployment checks are in [the deployment guide](docs/vercel-deployment.md). `npm run check` builds and runs the unit/integration suite; GitHub Actions additionally runs the browser checks. The current revision is deployable as a preview; the guest data system still needs the integration below.
+A frame keeps a device copy if a shared upload is pending. Clearing the browser does not remove a photo the couple has already received. Gallery and organizer access for this event expires on 20 June 2027. The expiry does not delete stored objects.
 
-See [architecture](docs/architecture.md), [design research](docs/design-research.md) and [QA](docs/qa-results.md). The Supabase migration and database checks are under `supabase/`.
+## Deployment
 
-Recommended: private invitation links, invisible guest sessions, host sign-in, invitation seat limits, server-enforced 12-shot rolls, private Supabase Storage, moderated delayed album, and explicit export/retention. Vercel hosts the frontend and server APIs. No guest app or password is required.
+See [Vercel deployment notes](docs/vercel-deployment.md), [architecture](docs/architecture.md), and [QA](docs/qa-results.md). The production hostname has a browser-safe Supabase publishable configuration. Other environments can set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in .env.local. The private Edge Function uses server-only credentials from its runtime. Allow the production organizer URL in Supabase Auth redirect settings if the email confirmation redirects elsewhere.
 
-Google Sheets RSVP delivery is authorized and verified in Production: [setup and maintenance](docs/google-sheets-rsvp.md). Local development remains a device-only preview. The local photo editor includes a thumbnail picker for the project's `pictures` folder, alongside ordinary file replacement and multiple opening-photo uploads.
-
-**The guest data backend is not connected.** The public Supabase browser client is configured for project `vmstqqfmwkisyzwrlftw` in ignored `.env.local`; run `npm run supabase:check` for a read-only connection check. Vercel needs `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (see `.env.example`), rather than the Next.js quickstart's `NEXT_PUBLIC_` names. The client supports host-session persistence/refresh but does not create accounts or send guest data. Host login/dashboard, invitation provisioning/redemption, durable RSVPs, signed uploads, media processing, moderation, rate limiting and cleanup remain production integration work. The old public/in-memory RSVP endpoint fails closed with HTTP 503, instead of exposing guest information or claiming saves.
-
-The user has created a Supabase project and authenticated the Codex MCP connection; the schema has not yet been migrated, and nothing has been deployed to Vercel by this agent. Do not put service secrets in frontend code or chat. Review the staged release gates in the architecture document before distribution.
+Run npm run check for the production build and integration tests, npm run test:browser for browser checks, and npm run supabase:check for a read-only Auth settings probe.
 
 ## Project layout
 
