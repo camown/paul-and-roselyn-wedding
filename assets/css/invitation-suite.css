@@ -156,6 +156,57 @@ h2 em {
 .event .event-time { font-size: 16px; color: var(--foil); }
 .event p:not(.eyebrow):not(.event-time) { font-size: 15px; line-height: 1.75; }
 .event-number { font-size: 34px; }
+.entourage.section-wrap {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: clamp(48px, 7vw, 100px) var(--suite-padding);
+  background: var(--paper) var(--suite-paper) center / cover;
+  text-align: center;
+}
+.entourage-card {
+  max-width: 880px;
+  margin-inline: auto;
+  padding: clamp(28px, 5vw, 64px) clamp(18px, 5vw, 56px);
+  border: 1px solid var(--foil);
+  outline: 1px solid var(--line);
+  outline-offset: -7px;
+  background: var(--deep-rust);
+  box-shadow: 0 16px 30px #32140d44;
+}
+.entourage h2 { margin-bottom: clamp(28px, 5vw, 48px); }
+.entourage h2 em { display: inline-block; }
+.entourage h3 {
+  margin-bottom: 10px;
+  color: var(--foil);
+  font: 500 .875rem/1.5 var(--sans);
+  letter-spacing: .09em;
+  text-transform: uppercase;
+}
+.entourage ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: 400 clamp(1.0625rem, 2vw, 1.25rem)/1.5 var(--serif);
+  overflow-wrap: anywhere;
+}
+.entourage-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+.entourage-grid-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.entourage-flower-girls { grid-column: 1 / -1; }
+.entourage-card > :is(.entourage-grid, .entourage-sponsors) + :is(.entourage-grid, .entourage-sponsors) {
+  margin-top: 26px;
+  padding-top: 26px;
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 600px) {
+  .entourage-grid { grid-template-columns: minmax(0, 1fr); }
+}
 .attire {
   background: var(--paper) var(--suite-paper) left center / cover;
   border-block: 1px solid var(--line);
